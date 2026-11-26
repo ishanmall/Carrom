@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>3D Carrom Pro</title>
+  <link rel="stylesheet" href="style.css?v=4" />
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Loading Screen -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loader-card">
+      <div class="loader-ring">
+        <div class="loader-striker"></div>
+      </div>
+      <h2>3D CARROM PRO</h2>
+      <p id="loading-status">Initializing 3D Engine...</p>
+      <div class="progress-track">
+        <div class="progress-fill" id="loading-bar"></div>
+      </div>
+      <span class="progress-pct" id="loading-pct">0%</span>
+    </div>
+  </div>
+
+  <!-- Main Setup Menu -->
+  <div id="menu-overlay" class="overlay hidden">
+    <div class="modal">
+      <h1>3D CARROM PRO</h1>
+      <p class="subtitle">3D Physics • Multi-Side AI & Local Multiplayer</p>
+
+      <div class="section-label">1. Select Game Mode</div>
+      <div class="btn-group two-col">
+        <button class="choice-btn active" id="mode-computer">
+          VS Computer
+          <span>Play against 1–3 AI sides</span>
+        </button>
+        <button class="choice-btn" id="mode-player">
+          VS Player
+          <span>2–4 Local Players</span>
+        </button>
+      </div>
+
+      <div class="section-label" id="count-label">2. Select Computer Sides</div>
+      <div class="btn-group three-col" id="count-buttons"></div>
+
+      <button class="start-btn" id="start-game-btn">Start Match</button>
+
+      <div class="rules-mini">
+        <strong>Controls:</strong> Tap/slide on your glowing baseline to position striker. Pull back from the striker to aim & shoot. Drag outside striker when unlocked to rotate the 3D board, then tap <strong>Lock</strong>.<br />
+        <strong>Scoring:</strong> White = <strong>20</strong>, Black = <strong>10</strong>, Queen = <strong>50</strong> (cover on same or next shot), Foul = <strong>-10</strong>.
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Modal -->
+  <div id="gameover-overlay" class="overlay hidden">
+    <div class="modal">
+      <h1 id="winner-title">Match Finished!</h1>
+      <p class="subtitle" id="winner-sub">Final Standings</p>
+      <div class="ranking-list" id="ranking-list"></div>
+      <div class="btn-group two-col">
+        <button class="choice-btn active" id="play-again-btn">Play Again</button>
+        <button class="choice-btn" id="open-menu-gameover-btn">Main Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="top-bar">
+      <div class="scoreboard" id="scoreboard"></div>
+      <div class="top-actions">
+        <button class="icon-btn unlocked" id="lock-btn" title="Toggle manual board rotation">🔓 Rotate: ON</button>
+        <button class="icon-btn" id="reset-cam-btn" title="Reset camera view">↺</button>
+        <button class="icon-btn" id="sound-btn" title="Toggle sound">🔊</button>
+        <button class="icon-btn" id="open-menu-hud-btn">Menu</button>
+      </div>
+    </div>
+
+    <div id="toast"></div>
+    <div id="power-pill">Power: 0%</div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="script.js?v=4"></script>
+</body>
+</html>
