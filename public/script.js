@@ -169,7 +169,7 @@ function toggleCameraLock() {
   cameraLocked = !cameraLocked;
   updateLockButtonUI();
   if (cameraLocked) {
-    showToast('Camera locked at current angle • Drag anywhere to aim', 2200);
+    showToast('Camera locked at current angle • Drag outside baseline to aim', 2200);
   } else {
     showToast('Rotation unlocked • Drag outside striker to rotate, pinch/scroll to zoom', 2500);
   }
@@ -208,7 +208,8 @@ const SIDE_CONFIG = [
     distToLine: (px, pz) => ({
       perp: Math.abs(pz - BASELINE_DIST),
       along: Math.abs(px)
-    })
+    }),
+    decomposeDelta: (dx, dz) => ({ along: dx, perp: dz })
   },
   {
     id: 1,
@@ -220,7 +221,8 @@ const SIDE_CONFIG = [
     distToLine: (px, pz) => ({
       perp: Math.abs(px - BASELINE_DIST),
       along: Math.abs(pz)
-    })
+    }),
+    decomposeDelta: (dx, dz) => ({ along: -dz, perp: dx })
   },
   {
     id: 2,
@@ -232,7 +234,8 @@ const SIDE_CONFIG = [
     distToLine: (px, pz) => ({
       perp: Math.abs(pz + BASELINE_DIST),
       along: Math.abs(px)
-    })
+    }),
+    decomposeDelta: (dx, dz) => ({ along: -dx, perp: -dz })
   },
   {
     id: 3,
@@ -244,7 +247,8 @@ const SIDE_CONFIG = [
     distToLine: (px, pz) => ({
       perp: Math.abs(px + BASELINE_DIST),
       along: Math.abs(pz)
-    })
+    }),
+    decomposeDelta: (dx, dz) => ({ along: dz, perp: -dx })
   }
 ];
 
@@ -276,7 +280,6 @@ function computeResponsiveBaseDistance() {
   const tanHalfV = Math.tan(vFovRad / 2);
   const tanHalfH = tanHalfV * aspect;
 
-  // Board + outer frame spans ~9.45 from center; include extra margin for corners + mobile HUD
   const isPortrait = aspect < 0.95;
   const fitHalfW = isPortrait ? 10.6 : 10.2;
   const fitHalfH = isPortrait ? 11.4 : 9.4;
@@ -285,7 +288,6 @@ function computeResponsiveBaseDistance() {
   const distH = fitHalfH / tanHalfV;
   baseCamDistance = Math.max(distW, distH);
 
-  // Slightly steeper default tilt on narrow mobile screens so full board feels crisp
   if (isPortrait && camPolar > 0.55) {
     camPolar = Math.min(camPolar, 0.48);
   }
@@ -571,7 +573,7 @@ function buildBoard3D() {
 }
 
 // =========================================================
-// 7. HIGH-CONTRAST DARKENED 3D AIM & STRETCH GUIDES
+// 7. HIGH-CONTRAST 3D AIM, BOUNCE & STRETCH GUIDES
 // =========================================================
 const baselineHighlightMat = new THREE.MeshBasicMaterial({
   color: 0xd97706,
@@ -603,12 +605,12 @@ strikerHalo.position.set(0, 0.025, BASELINE_DIST);
 strikerHalo.visible = false;
 scene.add(strikerHalo);
 
-// 3D Aiming Group (Real thick meshes, NOT 1px WebGL lines!)
+// 3D Aiming Group (Real thick meshes + reflected wall-bounce path)
 const aimGroup = new THREE.Group();
 scene.add(aimGroup);
 
-// Forward trajectory: solid dark charcoal dashes + dark arrowhead
-const AIM_DASH_COUNT = 16;
+// Forward trajectory dashes (enough for multi-bounce paths)
+const AIM_DASH_COUNT = 28;
 const aimDashes = [];
 const aimDashGeo = new THREE.BoxGeometry(0.15, 0.045, 0.36);
 const aimDashMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
@@ -620,7 +622,24 @@ for (let i = 0; i < AIM_DASH_COUNT; i++) {
   aimDashes.push(dash);
 }
 
-// Solid dark arrowhead at tip of forward aim line
+// Bounce point markers where the path reflects off board edges
+const MAX_AIM_BOUNCES = 3;
+const bounceMarkers = [];
+const bounceMarkerGeo = new THREE.RingGeometry(0.1, 0.22, 24);
+const bounceMarkerMat = new THREE.MeshBasicMaterial({
+  color: 0xdc2626,
+  side: THREE.DoubleSide
+});
+
+for (let i = 0; i < MAX_AIM_BOUNCES; i++) {
+  const marker = new THREE.Mesh(bounceMarkerGeo, bounceMarkerMat);
+  marker.rotation.x = -Math.PI / 2;
+  marker.visible = false;
+  aimGroup.add(marker);
+  bounceMarkers.push(marker);
+}
+
+// Solid dark arrowhead at tip of reflected trajectory
 const arrowShape = new THREE.Shape();
 arrowShape.moveTo(0, 0.42);
 arrowShape.lineTo(-0.26, -0.22);
@@ -987,7 +1006,7 @@ function startGame() {
   updateLockButtonUI();
   updateScoreboard();
   prepareTurn();
-  showToast('Drag striker to shoot • Drag board to rotate, tap Lock to freeze angle', 3400);
+  showToast('Slide along your baseline box to move striker • Pull back to shoot', 3400);
 }
 
 function openMenu() {
@@ -1240,7 +1259,7 @@ function endMatch() {
     const row = document.createElement('div');
     row.className = 'rank-row' + (p.score === topScore ? ' winner' : '');
     row.innerHTML = `
-      <span><strong>#${idx + 1}</strong>   ${p.name} (${SIDE_CONFIG[p.side].name})</span>
+      <span><strong>#${idx + 1}</strong> &nbsp; ${p.name} (${SIDE_CONFIG[p.side].name})</span>
       <strong>${p.score} pts</strong>
     `;
     list.appendChild(row);
@@ -1250,7 +1269,7 @@ function endMatch() {
 }
 
 // =========================================================
-// 10. DIRECT BOARD + HAND ROTATION CONTROLS (PC & MOBILE)
+// 10. DIRECT BASELINE SLIDING, BOUNCE AIMING & ROTATION
 // =========================================================
 const raycaster = new THREE.Raycaster();
 const boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1258,10 +1277,14 @@ const pointerNDC = new THREE.Vector2();
 const hitPoint = new THREE.Vector3();
 
 const activePointers = new Map();
-let dragMode = null; // null | 'SLIDE' | 'AIM' | 'ROTATE' | 'PINCH'
+let dragMode = null; // null | 'STRIKER_DECIDE' | 'SLIDE' | 'AIM' | 'ROTATE' | 'PINCH'
 let primaryPointerId = null;
 let aimAnchor = new THREE.Vector3();
 let dragCurrent = new THREE.Vector3();
+let pointerStartPt = new THREE.Vector3();
+let slideStartStrikerT = 0;
+let slideStartPointerT = 0;
+
 let lastRotX = 0;
 let lastRotY = 0;
 let lastPinchDist = 0;
@@ -1277,40 +1300,152 @@ function getBoardPoint(clientX, clientY) {
   return intersected ? hitPoint.clone() : new THREE.Vector3(0, 0, 0);
 }
 
+function traceReflectedPath(startX, startZ, dirX, dirZ, totalLen) {
+  const wallLimit = BOARD_HALF - STRIKER_R;
+  const segments = [];
+  const bouncePoints = [];
+
+  let cx = startX;
+  let cz = startZ;
+  let dx = dirX;
+  let dz = dirZ;
+  let remaining = totalLen;
+
+  for (let b = 0; b <= MAX_AIM_BOUNCES && remaining > 0.001; b++) {
+    let tx = Infinity;
+    let tz = Infinity;
+
+    if (dx > 1e-6) tx = (wallLimit - cx) / dx;
+    else if (dx < -1e-6) tx = (-wallLimit - cx) / dx;
+
+    if (dz > 1e-6) tz = (wallLimit - cz) / dz;
+    else if (dz < -1e-6) tz = (-wallLimit - cz) / dz;
+
+    if (tx < 0) tx = 0;
+    if (tz < 0) tz = 0;
+
+    const tHit = Math.min(tx, tz);
+
+    if (tHit >= remaining || !isFinite(tHit)) {
+      segments.push({
+        x0: cx,
+        z0: cz,
+        x1: cx + dx * remaining,
+        z1: cz + dz * remaining,
+        dx,
+        dz,
+        len: remaining
+      });
+      remaining = 0;
+      break;
+    }
+
+    const hitX = cx + dx * tHit;
+    const hitZ = cz + dz * tHit;
+
+    if (tHit > 0.001) {
+      segments.push({
+        x0: cx,
+        z0: cz,
+        x1: hitX,
+        z1: hitZ,
+        dx,
+        dz,
+        len: tHit
+      });
+    }
+
+    if (bouncePoints.length < MAX_AIM_BOUNCES) {
+      bouncePoints.push({ x: hitX, z: hitZ });
+    }
+
+    remaining -= tHit;
+
+    if (Math.abs(tx - tz) < 1e-3) {
+      dx = -dx;
+      dz = -dz;
+    } else if (tx < tz) {
+      dx = -dx;
+    } else {
+      dz = -dz;
+    }
+
+    cx = hitX + dx * 0.001;
+    cz = hitZ + dz * 0.001;
+  }
+
+  return { segments, bouncePoints };
+}
+
 function updateAimVisuals(vxDir, vzDir, powerRatio) {
   const sx = striker.x;
   const sz = striker.z;
-  const angleY = Math.atan2(vxDir, vzDir);
+  const initialAngleY = Math.atan2(vxDir, vzDir);
 
-  // 1. Thick Dark Forward Trajectory Dashes
-  const totalLen = 1.9 + powerRatio * 9.8;
+  // 1. Reflected Forward Trajectory Dashes & Bounce Markers
+  const totalLen = 2.4 + powerRatio * 14.5;
   const startOffset = STRIKER_R + 0.42;
   const spacing = 0.68;
 
+  const { segments, bouncePoints } = traceReflectedPath(sx, sz, vxDir, vzDir, totalLen);
+
+  // Render dashes along the multi-segment reflected path
+  let segIdx = 0;
+  let segStartDist = 0;
+
   for (let i = 0; i < AIM_DASH_COUNT; i++) {
-    const dist = startOffset + i * spacing;
     const dash = aimDashes[i];
-    if (dist < totalLen - 0.3) {
-      dash.visible = true;
-      dash.position.set(sx + vxDir * dist, 0.16, sz + vzDir * dist);
-      dash.rotation.y = angleY;
-    } else {
+    const targetDist = startOffset + i * spacing;
+
+    if (targetDist >= totalLen - 0.34 || segments.length === 0) {
       dash.visible = false;
+      continue;
+    }
+
+    while (segIdx < segments.length - 1 && segStartDist + segments[segIdx].len < targetDist) {
+      segStartDist += segments[segIdx].len;
+      segIdx++;
+    }
+
+    const seg = segments[segIdx];
+    const localDist = Math.min(seg.len, Math.max(0, targetDist - segStartDist));
+    dash.visible = true;
+    dash.position.set(
+      seg.x0 + seg.dx * localDist,
+      0.16,
+      seg.z0 + seg.dz * localDist
+    );
+    dash.rotation.y = Math.atan2(seg.dx, seg.dz);
+  }
+
+  // Show wall bounce rings
+  for (let i = 0; i < MAX_AIM_BOUNCES; i++) {
+    const marker = bounceMarkers[i];
+    if (i < bouncePoints.length) {
+      marker.visible = true;
+      marker.position.set(bouncePoints[i].x, 0.165, bouncePoints[i].z);
+    } else {
+      marker.visible = false;
     }
   }
 
-  // Dark Arrowhead at tip
-  aimArrow.position.set(sx + vxDir * totalLen, 0.165, sz + vzDir * totalLen);
-  aimArrow.rotation.y = angleY + Math.PI;
+  // Dark Arrowhead at end of reflected path
+  const lastSeg = segments[segments.length - 1];
+  if (lastSeg) {
+    aimArrow.visible = true;
+    aimArrow.position.set(lastSeg.x1, 0.165, lastSeg.z1);
+    aimArrow.rotation.y = Math.atan2(lastSeg.dx, lastSeg.dz) + Math.PI;
+  } else {
+    aimArrow.visible = false;
+  }
 
   // 2. Thick Dark Pull-Back Tension Stretch Bar + Handle Knob
   const pullLen = 0.45 + powerRatio * 4.2;
   const midPull = pullLen / 2;
   pullBar.scale.set(1, 1, pullLen);
   pullBar.position.set(sx - vxDir * midPull, 0.155, sz - vzDir * midPull);
-  pullBar.rotation.y = angleY;
+  pullBar.rotation.y = initialAngleY;
 
-  // Darken tension bar from deep burgundy to pitch crimson-black with power
   const tensionColor = new THREE.Color().setHSL(0.015, 0.85, 0.24 - powerRatio * 0.12);
   pullBarMat.color.copy(tensionColor);
 
@@ -1321,7 +1456,6 @@ function updateAimVisuals(vxDir, vzDir, powerRatio) {
   const scale = 1 + powerRatio * 0.85;
   powerRingGroup.scale.set(scale, scale, 1);
 
-  // Deep saturated emerald -> burnt amber -> dark crimson (clearly readable on birch wood)
   const hue = (1 - powerRatio) * 0.34;
   ringMat.color.setHSL(hue, 0.88, 0.34);
 
@@ -1391,38 +1525,38 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   const p = players[currentPlayerIdx];
   const side = SIDE_CONFIG[p.side];
 
-  const strikerHitRadius = e.pointerType === 'touch' ? STRIKER_R * 2.35 : STRIKER_R * 1.95;
-  const baselinePerpTol = e.pointerType === 'touch' ? 1.15 : 0.92;
+  const strikerHitRadius = e.pointerType === 'touch' ? STRIKER_R * 2.2 : STRIKER_R * 1.85;
+  const baselinePerpTol = e.pointerType === 'touch' ? 1.05 : 0.85;
 
   const distToStriker = Math.hypot(pt.x - striker.x, pt.z - striker.z);
   const lineCheck = side.distToLine(pt.x, pt.z);
-  const clickedBaseline = lineCheck.perp <= baselinePerpTol && lineCheck.along <= BASELINE_HALF_LEN + 0.65;
+  const inBaselineBox = lineCheck.perp <= baselinePerpTol && lineCheck.along <= BASELINE_HALF_LEN + 0.55;
 
   if (distToStriker <= strikerHitRadius) {
-    // Grabbed the 3D striker directly -> pull back to aim & shoot
-    if (!isStrikerPositionValid(striker.x, striker.z)) {
-      showToast('Striker is overlapping a coin! Tap an open spot on your baseline.', 2000);
-      return;
-    }
-    dragMode = 'AIM';
+    // Grabbed striker directly: decide on drag whether user is sliding sideways or pulling back to aim
+    dragMode = 'STRIKER_DECIDE';
+    pointerStartPt.copy(pt);
+    slideStartStrikerT = currentStrikerT;
+    slideStartPointerT = side.pointToT(pt.x, pt.z);
     aimAnchor.set(striker.x, 0, striker.z);
     dragCurrent.copy(pt);
     container.classList.add('dragging');
-  } else if (clickedBaseline) {
-    // Touched active baseline -> slide striker directly there
+  } else if (inBaselineBox) {
+    // Touched inside baseline box: do NOT teleport! Slide striker smoothly relative to drag
     dragMode = 'SLIDE';
-    placeStrikerAtT(side.pointToT(pt.x, pt.z));
+    slideStartStrikerT = currentStrikerT;
+    slideStartPointerT = side.pointToT(pt.x, pt.z);
     container.classList.add('dragging');
   } else if (!cameraLocked) {
-    // Unlocked: dragging anywhere else rotates the 3D board by hand!
+    // Unlocked: dragging anywhere else rotates the 3D board by hand
     dragMode = 'ROTATE';
     lastRotX = e.clientX;
     lastRotY = e.clientY;
     container.classList.add('dragging');
   } else {
-    // Locked: dragging anywhere on the board aims & shoots effortlessly
+    // Locked: dragging outside baseline aims & shoots effortlessly
     if (!isStrikerPositionValid(striker.x, striker.z)) {
-      showToast('Move the striker to an open spot on your baseline first!', 2000);
+      showToast('Slide the striker to an open spot on your baseline first!', 2000);
       return;
     }
     dragMode = 'AIM';
@@ -1477,11 +1611,36 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   if (gameState !== 'AIMING') return;
 
   const pt = getBoardPoint(e.clientX, e.clientY);
+  const p = players[currentPlayerIdx];
+  const side = SIDE_CONFIG[p.side];
+
+  if (dragMode === 'STRIKER_DECIDE') {
+    const moveX = pt.x - pointerStartPt.x;
+    const moveZ = pt.z - pointerStartPt.z;
+    const moveDist = Math.hypot(moveX, moveZ);
+
+    if (moveDist < 0.22) return;
+
+    const { along, perp } = side.decomposeDelta(moveX, moveZ);
+    const lineCheck = side.distToLine(pt.x, pt.z);
+
+    if (Math.abs(along) > Math.abs(perp) * 1.15 && lineCheck.perp < 0.82) {
+      dragMode = 'SLIDE';
+    } else {
+      if (!isStrikerPositionValid(striker.x, striker.z)) {
+        showToast('Striker is overlapping a coin! Slide it along your baseline.', 2000);
+        dragMode = 'SLIDE';
+      } else {
+        dragMode = 'AIM';
+        aimAnchor.set(striker.x, 0, striker.z);
+      }
+    }
+  }
 
   if (dragMode === 'SLIDE') {
-    const p = players[currentPlayerIdx];
-    const side = SIDE_CONFIG[p.side];
-    placeStrikerAtT(side.pointToT(pt.x, pt.z));
+    const curPtrT = side.pointToT(pt.x, pt.z);
+    const deltaT = curPtrT - slideStartPointerT;
+    placeStrikerAtT(slideStartStrikerT + deltaT);
     return;
   }
 
